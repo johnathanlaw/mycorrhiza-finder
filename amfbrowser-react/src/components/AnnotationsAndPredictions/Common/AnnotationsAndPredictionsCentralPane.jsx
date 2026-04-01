@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import { useEffect, useState } from "react";
 import Slider from "@mui/material/Slider";
 import Typography from "@mui/material/Typography";
 
@@ -69,6 +69,35 @@ const AnnotationsAndPredictionsCentralPane = ({
   const [wheelEvent, setWheelEvent] = useState(null);
   const [wheelFunction, setWheelFunction] = useState(null);
   const [wheelOpt, setWheelOpt] = useState(null);
+
+  useEffect(() => {
+    const handleScaleKeyDown = (event) => {
+      const target = event.target;
+      const isTypingInField =
+        target instanceof HTMLElement &&
+        (target.isContentEditable ||
+          target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT");
+
+      if (isTypingInField) return;
+
+      const maxTiles = Number(maxGridSize);
+      const increaseKeys = ["+", "=", "NumpadAdd"];
+      const decreaseKeys = ["-", "_", "NumpadSubtract"];
+
+      if (increaseKeys.includes(event.key)) {
+        event.preventDefault();
+        setNumTiles((prev) => Math.min(maxTiles, prev + 1));
+      } else if (decreaseKeys.includes(event.key)) {
+        event.preventDefault();
+        setNumTiles((prev) => Math.max(1, prev - 1));
+      }
+    };
+
+    window.addEventListener("keydown", handleScaleKeyDown);
+    return () => window.removeEventListener("keydown", handleScaleKeyDown);
+  }, [maxGridSize]);
 
   const handleSelectedRowChange = (value) => {
     if (value !== null && value !== "" && !isNaN(value)) {

@@ -895,6 +895,20 @@ const AnnotationsAndPredictionsContainer = () => {
     };
   }, []);
 
+  // Close Image Overview modal with Escape
+  useEffect(() => {
+    if (!showImageOverview) return;
+
+    const handleEscapeClose = (event) => {
+      if (event.key === "Escape") {
+        setShowImageOverview(false);
+      }
+    };
+
+    window.addEventListener("keydown", handleEscapeClose);
+    return () => window.removeEventListener("keydown", handleEscapeClose);
+  }, [showImageOverview]);
+
   // Update refs when value changes
   useEffect(() => {
     selectedTileRef.current = selectedTile;
