@@ -101,6 +101,9 @@ const AnnotationsAndPredictionsContainer = () => {
   const [areAnnotationsSaving, setAreAnnotationsSaving] = useState(false); // Flag for checking if annotations are saving (
   // Currently as top level as it might make sense to leverage on top level)
 
+  const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
+  const [pendingNavigationPath, setPendingNavigationPath] = useState(null);
+
   const [selectedTile, setSelectedTile] = useState({ row: 0, col: 0 });
   const [topLeftTile, setTopLeftTile] = useState({ row: 0, col: 0 });
   const [focusedTile, setFocusedTile] = useState({ row: 0, col: 0 });
@@ -175,6 +178,8 @@ const AnnotationsAndPredictionsContainer = () => {
   const toCaptureRef = useRef();
   const selectedTileRef = useRef(selectedTile);
   const topLeftTileRef = useRef(topLeftTile);
+  const hasHistoryTrapRef = useRef(false);
+  const ignoreNextPopRef = useRef(false);
   const keyHandled = useRef(false);
 
   /////////////////////////////////////////////////////////////////////
@@ -518,6 +523,7 @@ const AnnotationsAndPredictionsContainer = () => {
   );
 
   const fillBackgroundTiles = useCallback(() => {
+    setHasUnsavedChanges(true);
     const tmpMap = new Map(cnn1Annotations);
     for (let i = 0; i < numRows; i++) {
       for (let j = 0; j < numCols; j++) {
@@ -632,6 +638,8 @@ const AnnotationsAndPredictionsContainer = () => {
     const keyDownHandler = (e) => {
       if (keyHandled.current && e.shiftKey === false && !dragActivated) return;
       keyHandled.current = true;
+
+      if (showAnnotations) setHasUnsavedChanges(true);
 
       const currentKey = dragActivated
         ? `${focusedTile.row}.${focusedTile.col}`
@@ -817,6 +825,7 @@ const AnnotationsAndPredictionsContainer = () => {
     colonisationType,
     removeQuestionMark,
     questionCommentOpen,
+    setHasUnsavedChanges,
   ]);
 
   // Auto resizing of grid based on window height
@@ -903,6 +912,90 @@ const AnnotationsAndPredictionsContainer = () => {
   useEffect(() => {
     topLeftTileRef.current = topLeftTile;
   }, [topLeftTile]);
+
+  // Warn before browser close/refresh when there are unsaved annotation changes
+  useEffect(() => {
+    if (!hasUnsavedChanges) return;
+
+    const handleBeforeUnload = (e) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+
+    window.addEventListener("beforeunload", handleBeforeUnload);
+    return () => window.removeEventListener("beforeunload", handleBeforeUnload);
+  }, [hasUnsavedChanges]);
+
+  // Block browser back/forward navigation when there are unsaved changes
+  useEffect(() => {
+    if (!hasUnsavedChanges) {
+      hasHistoryTrapRef.current = false;
+      return;
+    }
+
+    // Add one extra same-URL history entry so first Back keeps user on this page
+    // and gives us a reliable place to show the warning modal.
+    if (!hasHistoryTrapRef.current) {
+      window.history.pushState({ unsavedTrap: true }, "", window.location.href);
+      hasHistoryTrapRef.current = true;
+    }
+
+    const handlePopState = () => {
+      if (ignoreNextPopRef.current) {
+        ignoreNextPopRef.current = false;
+        return;
+      }
+
+      // User pressed browser Back/Forward with unsaved changes.
+      // Re-establish the trap and ask for confirmation.
+      window.history.pushState({ unsavedTrap: true }, "", window.location.href);
+      setPendingNavigationPath("__BROWSER_NAVIGATION__");
+    };
+
+    window.addEventListener("popstate", handlePopState);
+    return () => window.removeEventListener("popstate", handlePopState);
+  }, [hasUnsavedChanges]);
+
+  // Block in-app link navigation (e.g. sidebar links) when there are unsaved changes
+  useEffect(() => {
+    if (!hasUnsavedChanges) return;
+
+    const handleDocumentClick = (event) => {
+      if (
+        event.defaultPrevented ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.shiftKey ||
+        event.altKey
+      ) {
+        return;
+      }
+
+      const anchor = event.target.closest("a[href]");
+      if (!anchor || anchor.target === "_blank") return;
+
+      const nextUrl = new URL(anchor.href, window.location.origin);
+      const currentUrl = new URL(window.location.href);
+
+      // Only intercept same-origin navigation that actually changes page location
+      if (nextUrl.origin !== currentUrl.origin) return;
+      if (
+        nextUrl.pathname === currentUrl.pathname &&
+        nextUrl.search === currentUrl.search &&
+        nextUrl.hash === currentUrl.hash
+      ) {
+        return;
+      }
+
+      event.preventDefault();
+      setPendingNavigationPath(
+        `${nextUrl.pathname}${nextUrl.search}${nextUrl.hash}`,
+      );
+    };
+
+    document.addEventListener("click", handleDocumentClick, true);
+    return () => document.removeEventListener("click", handleDocumentClick, true);
+  }, [hasUnsavedChanges]);
 
   useEffect(() => {
     const calculateTopLeftTile = (selected, current) => {
@@ -1170,6 +1263,7 @@ const AnnotationsAndPredictionsContainer = () => {
       if (savedImageReferenceId) {
         setQuestionMarkWarning(false);
         setAreAnnotationsSaving(false);
+        setHasUnsavedChanges(false);
         // Navigate to the update path if it is a new annotation
         if (isNewAnnotation) {
           navigate(
@@ -1213,6 +1307,7 @@ const AnnotationsAndPredictionsContainer = () => {
           setSelectedOverlay(icon);
         }
       } else {
+        setHasUnsavedChanges(true);
         if (level === "CNN 1") {
           let currentValue = cnn1Annotations.get(currentKey);
           if (icon === "?") {
@@ -1717,6 +1812,44 @@ const AnnotationsAndPredictionsContainer = () => {
             contextualLabelFontSize={contextualLabelFontSize}
             contextualLabelSize={contextualLabelSize}
           />
+
+          {/* Warning modal when attempting to navigate away with unsaved changes */}
+          <Modal
+            isOpen={pendingNavigationPath !== null}
+            onClose={() => setPendingNavigationPath(null)}
+            overrideStyles={{ width: "600px", height: "200px" }}
+          >
+            <div className="save-questions-container">
+              <div className="save-questions-row">
+                You have unsaved changes. Are you sure you want to leave? Your
+                changes will be lost.
+              </div>
+              <div className="save-questions-row">
+                <PrimaryButton
+                  sx={{ width: "200px", margin: "5px" }}
+                  onClick={() => {
+                    const nextPath = pendingNavigationPath;
+                    setPendingNavigationPath(null);
+                    setHasUnsavedChanges(false);
+                    if (nextPath === "__BROWSER_NAVIGATION__") {
+                      ignoreNextPopRef.current = true;
+                      window.history.back();
+                    } else if (nextPath) {
+                      navigate(nextPath);
+                    }
+                  }}
+                >
+                  Leave anyway
+                </PrimaryButton>
+                <PrimaryButton
+                  sx={{ width: "200px", margin: "5px" }}
+                  onClick={() => setPendingNavigationPath(null)}
+                >
+                  Stay
+                </PrimaryButton>
+              </div>
+            </div>
+          </Modal>
 
           {/* Warning modal that appears when trying to save with question marks */}
           <Modal
